@@ -81,6 +81,7 @@ function parseMeta(lines) {
     }
     if (meta.employee && meta.period && meta.domicile && meta.position && meta.status && meta.lineType) break;
   }
+  meta.filterPeriod = filterPeriod;
   if (!meta.period) meta.period = filterPeriod;
   return meta;
 }
@@ -175,10 +176,64 @@ function parseReportTotals(lines, startIdx) {
   return out;
 }
 
+// Rainmaker prints its labels in the language of the crew member's profile. A French print has the same layout and the
+// same codes (B L D S CICO, LEG, ORG...), only the labels differ: they are rewritten to English, word boxes kept.
+const FRENCH_LABELS = [
+  [['jour', 'src', 'details'], ['Day', 'Src', 'Details']],
+  [['details', 'flt'], ['Details', 'Flt']],
+  [['employe:'], ['Employee:']],
+  [['poste:'], ['Position:']],
+  [['periode:'], ['Period:']],
+  [['residence:'], ['Domicile:']],
+  [['statut:'], ['Status:']],
+  [['type', 'de', 'ligne:'], ['Line', null, 'Type:']],
+  [['categorie', 'de', 'paie'], ['Pay', null, 'Bucket']],
+  [['requetes', 'de', 'paiement'], ['Pay', null, 'Queries']],
+  [['duree', 'totale:'], ['Total', 'Time:']],
+  [['total', 'de', "l'argent:"], [null, null, 'Money:']],
+  [['signaler', 'les', 'totaux'], ['Report', null, 'Totals']],
+  [['rechercher'], ['Search']],
+  [['argent'], ['Money']],
+];
+const fold = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[‘’]/g, "'").toLowerCase();
+
+/** Rewrites French Rainmaker labels to English in place; returns true for a French print. */
+export function normalizeLabels(doc) {
+  let french = false;
+  for (const page of doc.pages) {
+    const drop = new Set();
+    for (const l of page.lines) {
+      const ws = l.words;
+      for (let i = 0; i < ws.length; i++) {
+        for (const [fr, en] of FRENCH_LABELS) {
+          if (i + fr.length > ws.length || !fr.every((f, k) => fold(ws[i + k].t) === f)) continue;
+          if (fr.some((_, k) => en[k] === null || ws[i + k].t !== en[k])) french = true;
+          fr.forEach((_, k) => {
+            if (en[k] === null) drop.add(ws[i + k]);
+            else ws[i + k].t = en[k];
+          });
+          break;
+        }
+      }
+    }
+    if (drop.size) {
+      for (const l of page.lines) l.words = l.words.filter((w) => !drop.has(w));
+      page.words = page.words.filter((w) => !drop.has(w));
+    }
+  }
+  return french;
+}
+
 export function parseStatement(doc) {
+  const french = normalizeLabels(doc);
   const pages = doc.pages;
-  const lines = pages.flatMap((p) => p.lines);
+  const lines = pages.flatMap((p) => p.lines).filter((l) => l.words.length);
   const meta = parseMeta(lines);
+  meta.lang = french ? 'fr' : 'en';
+  if (french) {
+    meta.lineType = meta.lineType.replace(/\s+À$/, '').replace(/^Porte-bloc$/i, 'Blockholder');
+    meta.status = { fermé: 'Closed', ferme: 'Closed', ouvrir: 'Open', ouvert: 'Open' }[meta.status.toLowerCase()] || meta.status;
+  }
   meta.title = doc.title || '';
 
   const pageInfo = pages.map((p) => ({ page: p.number, width: p.width, height: p.height, landscape: p.width > p.height }));
@@ -328,8 +383,9 @@ export function parseStatement(doc) {
 /**
  * Checks that the PDF was produced the way the checker needs it:
  *  1. printed in landscape,
- *  2. "+" pressed (expanded columns: B, L, D, S, ND, CICO visible, nothing cut off),
+ *  2. "+" in front of EXP pressed (expense columns B, L, D, S, ND, CICO visible, nothing cut off),
  *  3. More > Details pressed (flight-by-flight detail rows).
+ * Also returns notes that don't block the check (period list vs statement, statement still open).
  */
 export function precheck(st) {
   const checks = [];
@@ -351,14 +407,14 @@ export function precheck(st) {
   const plusOk = meals.length > 0 || (expTotal === 0 && subCols.length > 0);
   checks.push({
     id: 'plus',
-    label: '"+" pressed (all columns expanded)',
+    label: '"+" in front of EXP pressed (expense columns shown)',
     ok: !!st.header && plusOk,
     detail: !st.header
       ? 'The Crew Pay Details table was not found.'
       : plusOk
         ? `Expense columns found: ${meals.join(', ') || 'none (no expenses this month)'}.`
         : 'Only the collapsed EXP total is shown. Breakfast, lunch, dinner, snack and CICO columns are hidden.',
-    fix: 'Press the "+" button above the table so every column group (FLT, DSP, EXP...) is expanded.',
+    fix: 'Press the "+" in front of EXP, in the table header, so the B, L, D, S and CICO columns are shown.',
   });
 
   const pairingDays = st.days.filter((d) => d.pairing && !/^0?\.?0*$/.test(d.pairing));
@@ -371,7 +427,7 @@ export function precheck(st) {
     detail: detailsOk
       ? `Flight details shown for ${withDetail.length} of ${pairingDays.length} day(s) with an assignment.`
       : 'No flight-by-flight detail rows found. Without them, departure and arrival times cannot be checked.',
-    fix: 'Choose More > Details so each day shows its flights (ORG, DST, STD, STA, ATD, ATA...).',
+    fix: 'Choose More › Details (Plus › Détails) so each day shows its flights (ORG, DST, STD, STA, ATD, ATA...).',
   });
 
   const hasCad = names.includes('CAD');
@@ -383,5 +439,23 @@ export function precheck(st) {
     fix: 'Print in landscape (and keep the scale at "Default" / "Fit to page width").',
   });
 
-  return { ok: checks.every((c) => c.ok), checks };
+  const notes = [];
+  const m = st.meta;
+  if (m.filterPeriod && m.period && m.filterPeriod !== m.period) {
+    notes.push({
+      id: 'period-list',
+      label: `This is the ${m.period} statement`,
+      detail: `The Period list at the top of the page shows ${m.filterPeriod}, but the statement printed below it is ${m.period}. The app checks ${m.period}.`,
+      fix: `To check ${m.filterPeriod}, choose it in the Period list, press Search (Rechercher), then print again.`,
+    });
+  }
+  if (/^open$/i.test(m.status)) {
+    notes.push({
+      id: 'open',
+      label: 'This period is still open',
+      detail: 'Rainmaker shows the status Open (Ouvrir): expenses may still be added or corrected before the period closes.',
+      fix: 'For a final check, print the statement again once its status is Closed (Fermé).',
+    });
+  }
+  return { ok: checks.every((c) => c.ok), checks, notes };
 }

@@ -269,6 +269,13 @@ function buildTimeline(legs, basis, home, off, opts, startAbs) {
     d.originHome = f.org === home;
     d.terminateHome = z.dst === home;
     d.overseas = d.legs.some((l) => l.overseas);
+    // Meals follow the departure / arrival times, not the duty (CUPE guide "The Mystery of Meals"): a duty that
+    // originates at Home Base counts from the departure of its first flight (which must leave before the meal period
+    // starts, hence +1 minute), and one that terminates at Home Base until the arrival of its last flight (the 15 minutes
+    // after arrival do not count). Airport standby counts in full, and so does everything between the first departure and
+    // the last arrival, and all time away from Home Base.
+    d.mealStart = d.originHome && !f.isStand ? dep(f) + 1 : d.start;
+    d.mealEnd = d.terminateHome && !z.isStand ? arr(z) : d.end;
   }
   const layovers = [];
   for (let i = 0; i < duties.length; i++) {
@@ -308,8 +315,8 @@ function buildTimeline(legs, basis, home, off, opts, startAbs) {
     duties,
     layovers,
     segs,
-    coverage: merge([...duties.map((d) => [d.start, d.end]), ...layovers.map((l) => [l.start, l.end])]),
-    dutyCov: merge(duties.map((d) => [d.start, d.end])),
+    coverage: merge([...duties.map((d) => [d.mealStart, d.mealEnd]), ...layovers.map((l) => [l.start, l.end])]),
+    dutyCov: merge(duties.map((d) => [d.mealStart, d.mealEnd])),
     flightCov: merge(segs.filter((s) => s.kind === 'flight').map((s) => [s.start, s.end])),
   };
 }
@@ -392,7 +399,20 @@ function mealCandidates(tl, excl, off, home) {
             const reasons = [];
             const cov = M === 'ND' ? tl.dutyCov : tl.coverage;
             const covered = coversMeal(cov, ws, we);
-            if (!covered) {
+            const late = !covered && tl.duties.find((d) => d.originHome && d.start <= ws && d.mealStart > ws && d.mealStart <= we + 1);
+            const early = !covered && !late && tl.duties.find((d) => d.terminateHome && d.mealEnd >= ws && d.mealEnd < we + 1 && d.end >= we + 1);
+            const hm = (t) => `${fmtClock(t + z.off)}${z.off ? ` ${z.station} time` : ''}`;
+            if (late) {
+              reasons.push(
+                `Flight ${late.first.flt} departed ${late.first.org} at ${hm(late.mealStart - 1)}, not before the start of the ${MEAL_NAMES[M].toLowerCase()} period (${hm(ws)}). ` +
+                  'Meals follow the departure time, not the check-in (7.02; CUPE guide "The Mystery of Meals": depart before the meal period).',
+              );
+            } else if (early) {
+              reasons.push(
+                `Flight ${early.last.flt} arrived at ${early.last.dst} at ${hm(early.mealEnd)}, not after the end of the ${MEAL_NAMES[M].toLowerCase()} period (${hm(we)}). ` +
+                  'The 15 minutes after arrival do not count (7.02; CUPE guide "The Mystery of Meals": arrive after the meal period).',
+              );
+            } else if (!covered) {
               const iv = containing(cov, ws);
               if (M === 'ND' && within(tl.coverage, ws, we))
                 reasons.push('Not on duty for the whole period. 7.02.01 gives the 0300 dinner for a night flight, and layover meal allowances are breakfast, lunch, dinner and snack (LOU 43, para. 5), so it is not expected on a layover.');
@@ -457,6 +477,41 @@ function mealCandidates(tl, excl, off, home) {
   return cands;
 }
 
+// Canadian or U.S. rate of a meal during a duty (CUPE guide "The Mystery of Meals", confirmed by the user 2026-12-02 for
+// both directions): breakfast at the rate of the country of departure; lunch / dinner / snack at the rate of the country
+// of destination when the flight departs before 12:00 / 17:30 / 22:30 (local time at departure), otherwise of the
+// country of departure. Layovers: the layover rate. Applied to flights between Canada and the U.S.
+const RATE_CUTOFF = { L: 720, D: 1050, S: 1350 };
+/** 'destination' or 'departure': whose country's rate applies to a meal, from the local departure time (minutes). */
+export function rateSide(M, t) {
+  const cut = RATE_CUTOFF[M];
+  if (cut === undefined) return 'departure';
+  return (M === 'S' ? t >= 60 && t < cut : t < cut) ? 'destination' : 'departure';
+}
+function rateStation(c) {
+  const seg = c.seg;
+  if (!seg || seg.kind === 'layover' || c.M === 'ND' || !seg.duty) return null;
+  const dep = (l) => (c.basis === 'sched' ? l.depSched : l.depAct);
+  const legs = seg.duty.legs.filter((l) => !l.isStand);
+  if (!legs.length) return null;
+  const leg =
+    seg.kind === 'flight' ? seg.leg : legs.find((l) => dep(l) >= c.ws) || [...legs].reverse().find((l) => dep(l) <= c.ws) || legs[0];
+  // the guide covers the Canadian / U.S. rates only (other stations keep the rate of where the meal period starts)
+  if (![leg.org, leg.dst].every((x) => ['CA', 'US'].includes(countryOf(x)))) return null;
+  const t = (((dep(leg) + c.o(leg.org)) % DAY) + DAY) % DAY;
+  const cut = RATE_CUTOFF[c.M];
+  const toDest = rateSide(c.M, t) === 'destination';
+  const station = toDest ? leg.dst : leg.org;
+  const rule =
+    c.M === 'B'
+      ? 'breakfast is paid at the rate of the country of departure'
+      : `${toDest ? 'before' : 'at or after'} ${fmtClock(cut)}, the ${MEAL_NAMES[c.M].toLowerCase()} is paid at the rate of the country of ${toDest ? 'destination' : 'departure'}`;
+  return {
+    station,
+    why: `Flight ${leg.flt} ${leg.org}-${leg.dst} ${c.basis === 'sched' ? 'is scheduled to depart' : 'departed'} at ${fmtClock(t)} ${leg.org} time: ${rule} (${countryName(countryOf(station))}, CUPE guide "The Mystery of Meals").`,
+  };
+}
+
 function clusterMeals(cands) {
   const byM = new Map();
   for (const c of cands) {
@@ -506,11 +561,19 @@ function clusterMeals(cands) {
       cl.cands.find((c) => c.basis === 'actual') ||
       cl.cands[0];
     cl.primary = pick;
-    const payable = cl.cands.filter((c) => c.payable);
+    // "You must use actual times (not blocked times)" (CUPE guide): with actual times, a reading payable only on the
+    // scheduled times is not owed
+    const payable = cl.cands.filter((c) => c.payable && (c.basis === 'actual' || !hasActual));
     cl.status = pick.payable && !pick.weak ? 'expected' : payable.length ? 'possible' : 'none';
     cl.dayIdx = pick.ld;
     cl.alt = payable.find((c) => c !== pick && !c.weak) || payable.find((c) => c !== pick) || (pick.payable ? pick : null);
     cl.station = pick.payable ? pick.station : cl.alt ? cl.alt.station : pick.station;
+    const rc = pick.payable ? pick : cl.alt;
+    const rs = rc && rateStation(rc);
+    if (rs) {
+      cl.station = rs.station;
+      cl.rateWhy = rs.why;
+    }
   }
   return clusters.sort((a, b) => a.anchor - b.anchor);
 }
@@ -619,6 +682,7 @@ function explainCluster(cl) {
   if (cl.delayNote) lines.push(cl.delayNote);
   if (cl.status === 'expected') {
     lines.push(`${MEAL_NAMES[cl.M]} period ${windowText(p)}: ${describeSeg(p.seg)}, on duty or on a legal layover during the entire recognized meal period (7.02, 7.02.01).`);
+    if (cl.rateWhy) lines.push(cl.rateWhy);
     lines.push(...contextLines(p));
   } else if (cl.status === 'possible' && cl.alt === p) {
     lines.push(`${MEAL_NAMES[cl.M]} period ${windowText(p)}: ${describeSeg(p.seg)}.`, p.weak);
@@ -859,12 +923,12 @@ export function verify(st, userOpts = {}) {
       others.push(countryPrice('CA', p.M), countryPrice('US', p.M));
       const alt = others.filter(Boolean).map((x) => ({ pr: x })).find((x) => x.pr.amount !== null && x.pr.label !== pr.label && Math.abs(x.pr.amount - p.amount) < 0.015);
       if (alt) {
-        const where = seg.kind === 'flight' ? `in flight from ${seg.org}` : `in ${match.station}`;
+        const where = match.rateWhy ? null : seg.kind === 'flight' ? `starts in flight from ${seg.org}` : `starts in ${match.station}`;
         Object.assign(item, {
           status: 'currency',
           severity: 'warn',
           title: `Paid at the ${alt.pr.label === 'U.S.' ? 'U.S.' : alt.pr.label === 'Canada' ? 'Canadian' : alt.pr.label} rate`,
-          note: `The meal period starts ${where} (${pr.label}), so ${money(expAmt)} would apply (difference ${money(round2(expAmt - p.amount))}).`,
+          note: `${where ? `The meal period ${where} (${pr.label})` : `${pr.label} rate`}, so ${money(expAmt)} would apply (difference ${money(round2(expAmt - p.amount))}).`,
         });
         items.push(item);
         continue;

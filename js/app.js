@@ -8,6 +8,8 @@ import { detectKind, parseMealTable, parseReportTimes } from './tables.js';
 import { saveTable, tablesFor, listTables, clearTables } from './tablestore.js';
 import { APP_VERSION } from './version.js';
 import { checkAccess, localAccess, MAX_OFFLINE_DAYS } from './access.js';
+import { readKey, keyStatus, mayCheck, loadStoredKey, storeKey, cleanKey } from './license.js';
+import { MEMBERSHIP_REQUIRED, LICENSE_PUBLIC_JWK, LICENSE_API, PAYMENT_LINK } from './config.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = globalThis.__PDFJS_WORKER_SRC__ || new URL('./pdf-worker.js', import.meta.url).href;
 
@@ -135,13 +137,106 @@ async function runAccessCheck() {
   lastAccessAttempt = Date.now();
   if (locked) $('#gate-status').textContent = 'Checking…';
   const a = await checkAccess();
+  if (a.online) refreshMembership();
   applyAccess(a);
   $('#gate-status').textContent = locked && !a.online && a.state !== 'disabled' ? 'Still no connection.' : '';
   return a;
 }
 
+// ---------------------------------------------------------------- membership (license.js)
+// A yearly key tied to one employee number, checked offline. While MEMBERSHIP_REQUIRED is false (until launch) nothing
+// is locked; a key can still be added in Settings.
+let member = { state: 'none' };
+const memberLocked = () => MEMBERSHIP_REQUIRED && member.state !== 'ok';
+const longDate = (ms) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+const apiBase = () => LICENSE_API.replace(/\/$/, '');
+
+async function loadMembership() {
+  const text = loadStoredKey();
+  member = { ...keyStatus(text ? await readKey(text, LICENSE_PUBLIC_JWK) : null, Date.now(), !!text), text };
+  applyMembership();
+}
+
+function applyMembership() {
+  const lock = memberLocked();
+  document.body.classList.toggle('member-locked', lock);
+  $('#member-gate').hidden = !lock;
+  const sub = $('#member-subscribe');
+  sub.hidden = !PAYMENT_LINK;
+  if (PAYMENT_LINK) sub.href = PAYMENT_LINK;
+  if (member.state === 'expired') {
+    $('#member-title').textContent = 'Your membership has ended';
+    $('#member-text').textContent = `The key for employee ${member.key.emp} expired on ${longDate(member.key.exp)}. Renew the membership, or paste a new key.`;
+  } else if (member.state === 'invalid') {
+    $('#member-title').textContent = 'Membership required';
+    $('#member-text').textContent = 'The key saved on this device is not valid. Paste the key you received.';
+  }
+}
+
+async function useKey(text, msgEl) {
+  const k = cleanKey(text);
+  const p = k ? await readKey(k, LICENSE_PUBLIC_JWK) : null;
+  const s = keyStatus(p, Date.now(), !!k);
+  if (s.state !== 'ok') {
+    msgEl.textContent = s.state === 'expired' ? `This key expired on ${longDate(p.exp)}.` : 'This is not a valid Expense Checker key. Paste it exactly as received.';
+    return false;
+  }
+  storeKey(k);
+  await loadMembership();
+  msgEl.textContent = `Membership for employee ${p.emp}${p.admin ? ' (admin)' : ''}, valid until ${longDate(p.exp)}.`;
+  return true;
+}
+
+// renews the key while the yearly subscription is active (at most once a day, during the online check-in)
+async function refreshMembership() {
+  if (!LICENSE_API || !member.key || !member.key.sub) return;
+  try {
+    const last = Number(localStorage.getItem('expense-checker-membership-refresh') || 0);
+    if (Date.now() - last < 86400000) return;
+    localStorage.setItem('expense-checker-membership-refresh', String(Date.now()));
+    const res = await fetch(`${apiBase()}/license/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: member.text }) });
+    const j = res.ok ? await res.json() : null;
+    if (j && j.key && j.key !== member.text && (await readKey(j.key, LICENSE_PUBLIC_JWK))) {
+      storeKey(j.key);
+      await loadMembership();
+    }
+  } catch {
+    /* offline or server unreachable: try again at the next check-in */
+  }
+}
+
+// back from the Stripe Payment Link (…/?session=cs_…): get the key for that payment
+async function activateFromPayment() {
+  const id = new URLSearchParams(location.search).get('session');
+  if (!id || !LICENSE_API) return;
+  history.replaceState(null, '', location.pathname);
+  const status = $('#member-status');
+  status.textContent = 'Activating your membership…';
+  try {
+    const res = await fetch(`${apiBase()}/license?session=${encodeURIComponent(id)}`);
+    const j = await res.json();
+    if (j.key && (await useKey(j.key, status))) {
+      status.textContent = '';
+      showTablesMsg([{ ok: true, text: `Membership activated for employee ${j.emp}. Your key is under Settings › Membership: keep a copy to use the app on another device.` }]);
+      return;
+    }
+    status.textContent =
+      j.error === 'not-paid'
+        ? 'The payment is not complete yet. Try again in a moment.'
+        : j.error === 'no-employee-number'
+          ? 'The payment has no valid 6-digit employee number. Contact the app’s administrator.'
+          : 'The membership could not be activated. Try again later.';
+  } catch {
+    status.textContent = 'No connection: the membership could not be activated. Try again when online.';
+  }
+}
+
+$('#member-key-save').addEventListener('click', () => useKey($('#member-key-input').value, $('#member-status')));
+loadMembership().then(activateFromPayment);
+
 /** Before any work: lock straight away if the 30 days ran out while the app stayed open. */
 function accessAllowed() {
+  if (memberLocked()) return false;
   if (locked) return false;
   const a = localAccess();
   if (a.state === 'blocked' || a.state === 'disabled') {
@@ -317,6 +412,17 @@ async function handleFile(file, preDoc = null) {
     const st = parseStatement(doc);
     state.st = st;
     state.pre = precheck(st);
+    // a membership checks the statements of its own employee number (an admin key checks any)
+    if (MEMBERSHIP_REQUIRED && st.header && !mayCheck(member.key, st.meta.employee)) {
+      state.pre.checks.push({
+        id: 'member',
+        label: 'Statement of your employee number',
+        ok: false,
+        detail: `This statement is for ${st.meta.employee || 'another employee'}; your membership is for employee ${member.key ? member.key.emp : '?'}.`,
+        fix: 'Each membership checks the statements of its own employee number only.',
+      });
+      state.pre.ok = false;
+    }
     state.result = null;
     showStatus(null);
     renderPrecheck();
@@ -369,6 +475,7 @@ function renderPrecheck() {
     );
   };
   card.append(h('div', { class: 'check-group', text: 'Printed from Rainmaker' }), h('ul', { class: 'checks' }, pre.checks.map(checkItem)));
+  if (pre.notes && pre.notes.length) card.append(h('ul', { class: 'checks' }, pre.notes.map((n) => checkItem({ ...n, ok: false, optional: true }))));
 
   // the Meal Allowances table of the statement's own month is required; its What's New bulletin is recommended
   const mon = periodLabel(m.period);
@@ -578,7 +685,7 @@ function renderResults() {
               : 'The Total row of the report could not be found, so the amounts read from the PDF cannot be confirmed and these results may be incomplete.',
           }),
           mismatched.length ? h('ul', { class: 'read-list' }, mismatched.map((x) => h('li', { text: `${x.label}: day rows ${money(x.sum)}, Total row ${money(x.total)}` }))) : null,
-          h('p', { class: 'small', text: 'Re-print the statement from Rainmaker (Landscape, “+” pressed, More › Details), import it again, and check these results before relying on them.' }),
+          h('p', { class: 'small', text: 'Re-print the statement from Rainmaker (Landscape, “+” in front of EXP pressed, More › Details), import it again, and check these results before relying on them.' }),
         ),
       ),
     );
@@ -795,6 +902,16 @@ $('#open-settings').addEventListener('click', () => {
     ? `Monthly PDFs added on this device: ${months.length} month${months.length > 1 ? 's' : ''} (${months.map((t) => periodLabel(t.period)).slice(0, 3).join(', ')}${months.length > 3 ? ', …' : ''}).`
     : 'No monthly PDFs are stored on this device.';
   $('#clear-data').disabled = !months.length;
+  // Membership
+  $('#settings-key').value = '';
+  $('#settings-key-msg').textContent = '';
+  $('#membership-summary').textContent =
+    member.state === 'ok'
+      ? `Employee ${member.key.emp}${member.key.admin ? ' (admin)' : ''}, valid until ${longDate(member.key.exp)}. Copy your key to use the app on another device.`
+      : member.state === 'expired'
+        ? `The membership of employee ${member.key.emp} ended on ${longDate(member.key.exp)}.`
+        : 'No membership key on this device.';
+  $('#settings-key-copy').hidden = member.state !== 'ok';
   if (typeof dlg.showModal === 'function') dlg.showModal();
   else dlg.setAttribute('open', '');
 });
@@ -804,6 +921,19 @@ dlg.addEventListener('close', () => {
   saveSettings(settings);
   applyTheme(settings.theme);
   if (state.result) runCheck();
+});
+
+$('#settings-key-save').addEventListener('click', async () => {
+  if (await useKey($('#settings-key').value, $('#settings-key-msg'))) $('#settings-key').value = '';
+});
+$('#settings-key-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(member.text);
+    $('#settings-key-msg').textContent = 'Key copied.';
+  } catch {
+    $('#settings-key').value = member.text;
+    $('#settings-key-msg').textContent = 'Select the key above and copy it.';
+  }
 });
 
 // "Clear all added PDFs" (Settings) with a confirmation: back to a clean sheet

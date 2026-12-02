@@ -230,7 +230,6 @@ details.howto[open] > summary .chev { transform: rotate(180deg); }
 .shot { position: relative; margin: 6px 0 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; width: 100%; }
 .shot img { display: block; width: 100%; height: auto; border-radius: 9px; }
 .shot-period { max-width: 520px; }
-.shot-plus { max-width: 360px; }
 .shot-exp { max-width: 470px; }
 .shot-more { max-width: 290px; }
 .shot-print { max-width: 310px; }
@@ -242,7 +241,7 @@ details.howto[open] > summary .chev { transform: rotate(180deg); }
 }
 .hl-period { left: 19.2%; top: 29.2%; width: 56.1%; height: 60.3%; }
 .hl-search { left: 76.0%; top: 13.6%; width: 21.7%; height: 75.9%; }
-.hl-plus { left: 0.6%; top: 22%; width: 7.6%; height: 74%; }
+.hl-expplus { left: 0.2%; top: 21.1%; width: 5.2%; height: 73.7%; }
 .hl-exp { left: 21.9%; top: 12%; width: 77.4%; height: 84%; }
 .hl-more { left: 63.0%; top: 1.8%; width: 31.6%; height: 16.1%; }
 .hl-details { left: 1.1%; top: 41.2%; width: 35.5%; height: 16.7%; }
@@ -565,6 +564,11 @@ dialog h2 { margin: 0; font-size: 18px; }
 
 /* ---------- online check-in / switched off ---------- */
 body.locked main > *:not(#gate):not(#footer), body.locked #offline-badge { display: none !important; }
+body.member-locked main > *:not(#member-gate):not(#gate):not(#footer), body.member-locked #offline-badge { display: none !important; }
+.member-key { margin: 22px auto 0; max-width: 440px; text-align: left; display: grid; gap: 8px; }
+.member-key label { font-weight: 600; font-size: 14px; }
+.member-gate .member-key .btn { margin-top: 0; justify-self: start; }
+#member-key-input, #settings-key { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; resize: vertical; word-break: break-all; }
 .gate { text-align: center; padding: 28px 20px 22px; }
 .gate .gate-ico { width: 46px; height: 46px; color: var(--brand); }
 .gate.off .gate-ico { color: var(--err); }

@@ -44,6 +44,19 @@
     <p class="muted small" id="gate-status"></p>
   </section>
 
+  <section class="card gate member-gate" id="member-gate" hidden aria-live="polite">
+    <svg class="gate-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+    <h2 id="member-title">Membership required</h2>
+    <p id="member-text">Expense Checker is available with a yearly membership, valid for your own employee number.</p>
+    <a class="btn primary big" id="member-subscribe" href="#" target="_blank" rel="noopener" hidden>Get a membership</a>
+    <div class="member-key">
+      <label for="member-key-input">Already a member? Paste your key</label>
+      <textarea id="member-key-input" rows="3" spellcheck="false" autocomplete="off" placeholder="EC1.…"></textarea>
+      <button class="btn" type="button" id="member-key-save">Use this key</button>
+    </div>
+    <p class="muted small" id="member-status"></p>
+  </section>
+
   <div class="access-warn" id="access-warn" hidden>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.6a10 10 0 0 1 14 0"/><path d="M8.5 16.4a5 5 0 0 1 7 0"/><path d="M12 20h.01"/></svg>
     <span id="access-warn-text"></span>
@@ -162,7 +175,7 @@
             <span class="num" aria-hidden="true">1</span>
             <div>
               <h3>Open Crew Pay Details</h3>
-              <p>In Rainmaker, choose the <b>Period</b>, then press <span class="rm-btn">Search</span>.</p>
+              <p>In Rainmaker, choose the <b>Period</b>, then press <span class="rm-btn">Search</span> (<i>Rechercher</i> in French).</p>
             </div>
           </div>
           <figure class="shot shot-period">
@@ -176,13 +189,13 @@
           <div class="step-head">
             <span class="num" aria-hidden="true">2</span>
             <div>
-              <h3>Open all the columns</h3>
-              <p>Press <span class="rm-ico" aria-label="plus">+</span> at the <b>top-left of the table</b>, next to <b>Day</b>. Once pressed it turns into <span class="rm-ico" aria-label="minus">−</span>.</p>
+              <h3>Open the expense columns</h3>
+              <p>In the table header, press <span class="rm-ico" aria-label="plus">+</span> in front of <b>EXP</b>. Once pressed it turns into <span class="rm-ico" aria-label="minus">−</span>.</p>
             </div>
           </div>
-          <figure class="shot shot-plus">
-            <img src="img/howto-plus.png" width="495" height="54" alt="Table header: the button left of Day, shown as minus once pressed" loading="lazy">
-            <span class="hl hl-plus"></span>
+          <figure class="shot shot-exp">
+            <img src="img/howto-exp.png" width="670" height="54" alt="Table header: the button in front of EXP, shown as minus once pressed" loading="lazy">
+            <span class="hl hl-expplus"></span>
           </figure>
           <p class="see">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
@@ -199,7 +212,7 @@
             <span class="num" aria-hidden="true">3</span>
             <div>
               <h3>Show the flight details</h3>
-              <p>Press <span class="rm-btn">More ▾</span>, then <span class="rm-btn">Details</span>. Each day now lists its flights.</p>
+              <p>Press <span class="rm-btn">More ▾</span>, then <span class="rm-btn">Details</span> (<i>Plus › Détails</i> in French). Each day now lists its flights.</p>
             </div>
           </div>
           <figure class="shot shot-more">
@@ -214,7 +227,7 @@
             <span class="num" aria-hidden="true">4</span>
             <div>
               <h3>Print</h3>
-              <p>Press <span class="rm-btn">More ▾</span> again, then <span class="rm-btn">Print</span>.</p>
+              <p>Press <span class="rm-btn">More ▾</span> again, then <span class="rm-btn">Print</span> (<i>Plus › Imprimer</i>).</p>
             </div>
           </div>
           <figure class="shot shot-more">
@@ -460,6 +473,16 @@
       </select>
     </div>
     <div class="field data-field">
+      <span class="field-title">Membership</span>
+      <div class="help" id="membership-summary">No membership key on this device.</div>
+      <textarea id="settings-key" rows="3" spellcheck="false" autocomplete="off" placeholder="Paste a membership key (EC1.…)"></textarea>
+      <div class="btn-row">
+        <button class="btn" type="button" id="settings-key-save">Use this key</button>
+        <button class="btn" type="button" id="settings-key-copy" hidden>Copy my key</button>
+      </div>
+      <div class="help small" id="settings-key-msg"></div>
+    </div>
+    <div class="field data-field">
       <span class="field-title">Your data</span>
       <div class="help" id="data-summary">Monthly PDFs added on this device.</div>
       <button class="btn danger" type="button" id="clear-data">
@@ -467,6 +490,7 @@
         <span>Clear all added PDFs</span>
       </button>
     </div>
+    <p class="help small"><a href="privacy.html" target="_blank" rel="noopener">Privacy: what stays on this device</a></p>
     <div class="dialog-actions">
       <button class="btn" value="cancel" type="submit">Cancel</button>
       <button class="btn primary" value="save" type="submit" id="settings-save">Save</button>

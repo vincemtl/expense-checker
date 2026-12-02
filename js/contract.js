@@ -260,3 +260,17 @@ export const RULE_TEXT = [
     use: 'Not shown on the Crew Pay Details report, so not checked.',
   },
 ];
+
+// CUPE Local 4092 guide "The Mystery of Meals" / "Overseas Meals" (Feb 2008, the_mystery_of_meals.md). Information only:
+// it "does not supersede the Collective Agreement", so it is applied where the agreement is silent.
+export const CUPE_GUIDE = {
+  title: 'CUPE guide "The Mystery of Meals" (2008)',
+  rules: [
+    'You must use actual times (not blocked times).',
+    'Departures (starting a duty period at Home Base): depart before the meal period starts and be on duty through it (breakfast 0800, lunch 1230, dinner 1800, snack 2300).',
+    'Arrivals (ending a duty period, not including 15 minutes deplaning): arrive after the meal period ends (breakfast 0930, lunch 1330, dinner 1830, snack 0100).',
+    'Layovers are always paid at the layover rate. Breakfast: rate of the country of departure. Lunch / dinner / snack: rate of the country of destination when the flight departs before 12:00 / 17:30 / 22:30, otherwise of the country of departure.',
+    'Boarded meals when flying overseas: 5h-9h59: 1 hot meal, 1 snack, fruit · 10h-13h59: 2 hot meals, 1 snack, fruit · 14h-15h59: 2 hot meals, 1 cold meal, fruit · 16 hours: 2 hot meals, 1 cold meal, 1 snack, two fruit.',
+  ],
+  use: 'The user’s rule (2026-12-02): meals follow the departure and arrival times, not the duty period, except on airport standby and away from Home Base between flights (transits at Home Base within a duty also count). The Canadian / U.S. rule (with the guide’s cutoff times) is applied to flights between Canada and the U.S., in both directions.',
+};

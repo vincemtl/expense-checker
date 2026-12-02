@@ -1,6 +1,6 @@
 // Service worker: keeps the whole app on the device so it works with no connection.
 // The build script rewrites CACHE_VERSION whenever any app file changes.
-const CACHE_VERSION = 'f4d06bbe41';
+const CACHE_VERSION = '76c9a4e663';
 const CACHE = `expense-checker-${CACHE_VERSION}`;
 const ASSETS = [
   './',
@@ -13,6 +13,8 @@ const ASSETS = [
   'js/version.js',
   'js/config.js',
   'js/access.js',
+  'js/license.js',
+  'privacy.html',
   'js/pdftext.js',
   'js/parser.js',
   'js/engine.js',
@@ -23,7 +25,6 @@ const ASSETS = [
   'vendor/pdf.min.mjs',
   'vendor/pdf.worker.min.mjs',
   'img/howto-period.png',
-  'img/howto-plus.png',
   'img/howto-exp.png',
   'img/howto-more.png',
   'img/howto-print.png',
