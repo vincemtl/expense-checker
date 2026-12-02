@@ -41,6 +41,8 @@ function merge(intervals) {
   return out;
 }
 const within = (ivs, a, b) => ivs.some(([s, e]) => s <= a && b <= e);
+// coverage of a meal period: from its start until at least 1 minute after its end
+const coversMeal = (ivs, a, b) => within(ivs, a, b + 1);
 const containing = (ivs, t) => ivs.find(([s, e]) => s <= t && t <= e) || null;
 
 function dateFromIdx(period, idx) {
@@ -148,7 +150,8 @@ function placeLegs(days, off, home, opts) {
       const sta = toMinutes(g.sta);
       const prevArr = last ? last.arrSched : -Infinity;
       let ld = null;
-      for (let k = day.idx - 1; k <= day.idx + 3; k++) {
+      // Rainmaker lists a leg on its local departure date (or earlier, on the duty's first day), never later
+      for (let k = day.idx; k <= day.idx + 3; k++) {
         const dep = k * DAY + std - o(g.org);
         if (Math.floor(dep / DAY) < day.idx) continue;
         if (dep < prevArr) continue;
@@ -312,10 +315,16 @@ function buildTimeline(legs, basis, home, off, opts, startAbs) {
 }
 
 // 7.02: no meal for scheduled departures from / arrivals at Home Base during the meal period,
-// when originating / terminating a duty period at Home Base. Home Base clock = offset 0.
-function homeExclusions(tl, home) {
+// when originating / terminating a duty period at Home Base. Checked on the Home Base clock (offset 0) and on the
+// clock of the other end of that flight, since the meal period may be read on either clock.
+function homeExclusions(tl, home, off) {
+  const o = (s) => (off && off.has(s) ? off.get(s) : 0);
   const out = [];
-  const add = (t, kind, leg) => {
+  // 7.02 names the scheduled departure / arrival. With the actual times, an arrival exclusion is dropped when a
+  // delay brought the actual arrival past the end of the meal period (the crew then worked the whole period).
+  const add = (abs, kind, leg, zone, actualArr = null) => {
+    const z = zone ? o(zone) : 0;
+    const t = abs + z; // local time on that clock
     for (const M of MEALS) {
       const [s, e] = MEAL_PERIODS[M][kind];
       const base = Math.floor(t / DAY);
@@ -323,20 +332,30 @@ function homeExclusions(tl, home) {
         const ws = k * DAY + s;
         const we = k * DAY + e;
         if (t >= ws && t <= we) {
-          const verb = kind === 'dep' ? `departure from ${home}` : `arrival at ${home}`;
+          if (actualArr !== null && actualArr > we - z) continue; // delayed past the meal period
+          const verb = `Scheduled ${kind === 'dep' ? `departure from ${home}` : `arrival at ${home}`}`;
           out.push({
             M,
-            start: ws,
-            end: we,
-            why: `Scheduled ${verb} at ${fmtClock(t)} (${leg.isDeadhead ? 'deadhead ' : 'flight '}${leg.flt}) falls in the ${MEAL_NAMES[M].toLowerCase()} period ${fmtClock(s)}-${fmtClock(e)}, ${kind === 'dep' ? 'originating' : 'terminating'} a duty period at Home Base (7.02).`,
+            start: ws - z,
+            kind,
+            leg,
+            end: we - z,
+            why: `${verb} at ${fmtClock(t)}${zone ? ` ${zone} time` : ''} (${leg.isDeadhead ? 'deadhead ' : 'flight '}${leg.flt}) falls in the ${MEAL_NAMES[M].toLowerCase()} period ${fmtClock(s)}-${fmtClock(e)}, ${kind === 'dep' ? 'originating' : 'terminating'} a duty period at Home Base (7.02).`,
           });
         }
       }
     }
   };
   for (const d of tl.duties) {
-    if (d.originHome) add(d.first.depSched, 'dep', d.first);
-    if (d.terminateHome) add(d.last.arrSched, 'arr', d.last);
+    const actualArr = tl.basis === 'actual' ? d.last.arrAct : null;
+    if (d.originHome) {
+      add(d.first.depSched, 'dep', d.first);
+      if (o(d.first.dst)) add(d.first.depSched, 'dep', d.first, d.first.dst);
+    }
+    if (d.terminateHome) {
+      add(d.last.arrSched, 'arr', d.last, null, actualArr);
+      if (o(d.last.org)) add(d.last.arrSched, 'arr', d.last, d.last.org, actualArr);
+    }
   }
   return out;
 }
@@ -372,7 +391,7 @@ function mealCandidates(tl, excl, off, home) {
             if (ws < seg.start || ws >= seg.end) continue;
             const reasons = [];
             const cov = M === 'ND' ? tl.dutyCov : tl.coverage;
-            const covered = within(cov, ws, we);
+            const covered = coversMeal(cov, ws, we);
             if (!covered) {
               const iv = containing(cov, ws);
               if (M === 'ND' && within(tl.coverage, ws, we))
@@ -382,6 +401,10 @@ function mealCandidates(tl, excl, off, home) {
             }
             const ex = excl.find((e) => e.M === M && overlaps(e.start, e.end, ws, we));
             if (ex) reasons.push(ex.why);
+            // the flight that ends the duty at Home Base: its meal periods are read on Home Base time
+            if (seg.kind === 'flight' && seg.duty && seg.duty.terminateHome && seg.leg === seg.duty.last && z.station !== home && !reasons.length) {
+              reasons.push(`Flight ${seg.leg.flt} ends the duty period at Home Base, so the meal period is read on ${home} time.`);
+            }
             const overseasDuty = tl.duties.find((d) => d.overseas && overlaps(d.start, d.end, ws, we));
             if (overseasDuty) {
               const sts = [...new Set(overseasDuty.legs.flatMap((l) => [l.org, l.dst]))];
@@ -417,6 +440,7 @@ function mealCandidates(tl, excl, off, home) {
               payable: reasons.length === 0,
               weak,
               excluded: !!ex,
+              exclusion: ex || null,
               reasons,
               station,
               primary: wk === 'dep' && z.off === primaryZone,
@@ -453,7 +477,18 @@ function clusterMeals(cands) {
   }
   for (const cl of clusters) {
     // A Home Base departure/arrival exclusion names this meal explicitly: it applies whatever clock is used.
-    const excluded = cl.cands.find((c) => c.excluded);
+    // When only the scheduled times hit it (the flight was delayed out of the period), the actual times decide.
+    const exActual = cl.cands.find((c) => c.excluded && c.basis === 'actual');
+    const exSched = cl.cands.find((c) => c.excluded && c.basis === 'sched');
+    const hasActual = cl.cands.some((c) => c.basis === 'actual');
+    // delay exemption: only an arrival at Home Base that actually came after the end of the meal period
+    const x = exSched && exSched.exclusion;
+    const delayedPast = !!x && x.kind === 'arr' && x.leg.arrAct > x.end;
+    const excluded = exActual || (exSched && !(hasActual && delayedPast) ? exSched : null);
+    if (!excluded && exSched) {
+      cl.cands = cl.cands.filter((c) => c.basis === 'actual');
+      cl.delayNote = `The scheduled times fall under the Home Base rule (${exSched.reasons.find((r) => /Home Base \(7\.02\)/.test(r)) || '7.02'}), but the flight was delayed, so the actual times apply.`;
+    }
     if (excluded) {
       cl.primary = excluded;
       cl.status = 'none';
@@ -462,7 +497,10 @@ function clusterMeals(cands) {
       cl.alt = null;
       continue;
     }
+    const onLayover = (c) => c.payable && !c.weak && c.seg.kind === 'layover';
     const pick =
+      cl.cands.find((c) => onLayover(c) && c.basis === 'actual') ||
+      cl.cands.find((c) => onLayover(c)) ||
       cl.cands.find((c) => c.primary && c.basis === 'actual') ||
       cl.cands.find((c) => c.primary && c.basis === 'sched') ||
       cl.cands.find((c) => c.basis === 'actual') ||
@@ -539,6 +577,7 @@ function lou43Clusters(tl, off, firstDay, lastDay) {
           status: 'expected',
           station: lo.station,
           lou43: true,
+          carryIn: !!lo.carryIn,
           alt: null,
           primary: { flt: null, station: lo.station, seg: { kind: 'layover', station: lo.station }, reasons: [] },
           lines: [`Overseas layover in ${lo.station}.`, ...e.why, `Meal allowance of the layover point ${lo.station} (LOU 43, para. 2 and 3).`],
@@ -577,6 +616,7 @@ function explainCluster(cl) {
   if (cl.lou43) return [...cl.lines];
   const p = cl.primary;
   const lines = [];
+  if (cl.delayNote) lines.push(cl.delayNote);
   if (cl.status === 'expected') {
     lines.push(`${MEAL_NAMES[cl.M]} period ${windowText(p)}: ${describeSeg(p.seg)}, on duty or on a legal layover during the entire recognized meal period (7.02, 7.02.01).`);
     lines.push(...contextLines(p));
@@ -677,8 +717,9 @@ export function verify(st, userOpts = {}) {
   const startAbs = st.days.length ? st.days[0].idx * DAY : 0;
   const tlS = buildTimeline(legs, 'sched', home, off, opts, startAbs);
   const tlA = buildTimeline(legs, 'actual', home, off, opts, startAbs);
-  const excl = homeExclusions(tlS, home);
-  const cands = [...mealCandidates(tlA, excl, off, home), ...mealCandidates(tlS, excl, off, home)];
+  const exclA = homeExclusions(tlA, home, off);
+  const excl = homeExclusions(tlS, home, off);
+  const cands = [...mealCandidates(tlA, exclA, off, home), ...mealCandidates(tlS, excl, off, home)];
   const firstDay = st.days.length ? st.days[0].idx : 0;
   const lastDay = st.days.length ? st.days[st.days.length - 1].idx : 0;
   const clusters = [...clusterMeals(cands), ...lou43Clusters(tlS, off, firstDay, lastDay)].sort((a, b) => a.anchor - b.anchor);
@@ -768,13 +809,10 @@ export function verify(st, userOpts = {}) {
     while (expAmt !== null && p.amount > expAmt + 0.015) {
       const more = expectedCl.find((c) => !used.has(c) && c.M === p.M && Math.abs(c.dayIdx - idx) <= 1);
       if (!more) break;
+      const a = price(more.station, p.M).amount;
+      if (a === null || expAmt + a > p.amount + 0.015) break; // the paid amount does not cover a second meal
       used.add(more);
       group.push(more);
-      const a = price(more.station, p.M).amount;
-      if (a === null) {
-        expAmt = null;
-        break;
-      }
       expAmt = round2(expAmt + a);
     }
     const lines = group.flatMap(explainCluster);
@@ -848,6 +886,26 @@ export function verify(st, userOpts = {}) {
   for (const c of expectedCl) {
     if (used.has(c)) continue;
     if (!dayByIdx.has(c.dayIdx) && !dayByIdx.has(c.dayIdx - 1)) continue; // outside this statement
+    const seg = c.primary && c.primary.seg;
+    if (c.carryIn || (seg && seg.layover && seg.layover.carryIn)) {
+      items.push({
+        date: label(c.dayIdx),
+        dayIdx: c.dayIdx,
+        dayKey: dayByIdx.get(c.dayIdx)?.key,
+        M: c.M,
+        meal: MEAL_NAMES[c.M],
+        paid: 0,
+        expected: null,
+        station: c.station,
+        pairing: dayByIdx.get(c.dayIdx)?.pairing || '',
+        status: 'unverified',
+        severity: 'info',
+        title: 'Not verified',
+        note: 'Layover that started on the previous statement: its meals are usually paid on that statement.',
+        lines: explainCluster(c),
+      });
+      continue;
+    }
     const pr = price(c.station, c.M);
     if (pr.options.length && pr.options.every((o) => o.bracelet)) continue; // bracelet provided: nothing owed
     const hotelDepends = pr.options.some((o) => o.bracelet);
