@@ -1,6 +1,6 @@
 // Service worker: keeps the whole app on the device so it works with no connection.
 // The build script rewrites CACHE_VERSION whenever any app file changes.
-const CACHE_VERSION = '02b448a675';
+const CACHE_VERSION = '2df232d3cf';
 const CACHE = `expense-checker-${CACHE_VERSION}`;
 const ASSETS = [
   './',
@@ -44,7 +44,9 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's own HTTP cache (GitHub Pages: max-age=600), otherwise a new version
+  // installed within 10 minutes of a visit could store the previous version's files
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {

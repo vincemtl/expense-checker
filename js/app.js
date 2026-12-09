@@ -985,6 +985,17 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
       if (reg.active) show();
       navigator.serviceWorker.ready.then(show);
     })
+    .then(() => {
+      // a new version was installed while this page was open: reload into it right away, unless a statement is
+      // on screen (it then loads the next time the app is opened)
+      if (!navigator.serviceWorker.controller) return; // first visit: nothing older to replace
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloaded || state.st || state.pre) return;
+        reloaded = true;
+        location.reload();
+      });
+    })
     .catch((e) => console.warn('Offline mode unavailable:', e));
 } else if (location.protocol === 'file:') {
   $('#offline-badge').hidden = false;
