@@ -364,6 +364,9 @@ kbd {
 .seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; flex-wrap: wrap; }
 .seg button { border: 0; background: transparent; border-radius: 9px; padding: 7px 12px; font-size: 14px; font-weight: 600; color: var(--muted); cursor: pointer; min-height: 36px; }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.owed-only { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 15px; font-weight: 600; cursor: pointer; min-height: 36px; }
+.owed-only input { width: 20px; height: 20px; margin: 0; accent-color: var(--brand); flex: none; }
+.owed-note { margin: 6px 0 0; }
 
 /* ---------- items ---------- */
 .items { display: grid; gap: 8px; margin-top: 12px; }

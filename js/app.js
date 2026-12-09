@@ -93,7 +93,7 @@ function applyTheme(theme) {
 }
 
 // ---------------------------------------------------------------- state
-const state = { fileName: '', st: null, pre: null, result: null, filter: 'attention' };
+const state = { fileName: '', st: null, pre: null, result: null, filter: 'attention', owedOnly: true };
 
 // ---------------------------------------------------------------- online check-in / on-off switch (access.js)
 let locked = false;
@@ -617,7 +617,8 @@ function runCheck() {
     return;
   }
   const r = state.result;
-  const attention = r.items.filter((i) => i.severity === 'error' || i.severity === 'warn').length + shownOther(r).length;
+  const v = owedView(r);
+  const attention = v.items.filter((i) => i.severity === 'error' || i.severity === 'warn').length + shownOther(v).length;
   state.filter = attention ? 'attention' : 'all';
   // collapse the pre-check into a one-line confirmation
   const sec = $('#precheck');
@@ -633,8 +634,17 @@ function shownOther(r) {
   return r.other.filter((o) => (o.id === 'clean' || o.id === 'shoes') && (o.severity === 'error' || o.severity === 'warn'));
 }
 
-function renderResults() {
-  const r = state.result;
+// "Money owed only" (on by default): items paid MORE than the contract amount are left out of the results page
+const overpaid = (i) => (i.severity === 'error' || i.severity === 'warn') && i.expected !== null && i.expected !== undefined && (i.paid || 0) > i.expected + 0.005;
+function owedView(r) {
+  if (!state.owedOnly) return r;
+  return { ...r, items: r.items.filter((i) => !overpaid(i)), other: r.other.filter((o) => !overpaid(o)) };
+}
+
+function renderResults(scroll = true) {
+  const full = state.result;
+  const r = owedView(full);
+  const nOver = full.items.filter(overpaid).length + shownOther(full).filter(overpaid).length;
   const sec = $('#results');
   const nodes = [];
 
@@ -736,7 +746,13 @@ function renderResults() {
   ]) {
     seg.append(h('button', { type: 'button', 'data-f': f, 'aria-pressed': String(state.filter === f), onclick: () => setFilter(f), text: label }));
   }
-  itemsCard.append(seg, list);
+  const owedBox = h('label', { class: 'owed-only no-print' },
+    h('input', { type: 'checkbox', checked: state.owedOnly, onchange: (e) => { state.owedOnly = e.target.checked; renderResults(false); } }),
+    h('span', { text: `Money owed only${nOver ? ` (${nOver} overpaid)` : ''}` }),
+  );
+  itemsCard.append(seg, owedBox);
+  if (state.owedOnly && nOver) itemsCard.append(h('p', { class: 'muted small owed-note', text: `${nOver} item${nOver === 1 ? '' : 's'} paid more than the contract amount ${nOver === 1 ? 'is' : 'are'} not shown.` }));
+  itemsCard.append(list);
   list.replaceChildren(...itemNodes(r, state.filter));
   nodes.push(itemsCard);
 
@@ -777,7 +793,7 @@ function renderResults() {
 
   sec.replaceChildren(...nodes);
   sec.hidden = false;
-  sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (scroll) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function itemNodes(r, filter) {
