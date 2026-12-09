@@ -1,6 +1,6 @@
 // Service worker: keeps the whole app on the device so it works with no connection.
 // The build script rewrites CACHE_VERSION whenever any app file changes.
-const CACHE_VERSION = '41ee7bc909';
+const CACHE_VERSION = '02b448a675';
 const CACHE = `expense-checker-${CACHE_VERSION}`;
 const ASSETS = [
   './',

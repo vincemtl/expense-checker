@@ -634,11 +634,13 @@ function shownOther(r) {
   return r.other.filter((o) => (o.id === 'clean' || o.id === 'shoes') && (o.severity === 'error' || o.severity === 'warn'));
 }
 
-// "Money owed only" (on by default): items paid MORE than the contract amount are left out of the results page
+// "Money owed only" (on by default): items paid MORE than the contract amount stay listed, but in green as
+// "Probably overpaid" instead of yellow, so only what may be owed needs attention
 const overpaid = (i) => (i.severity === 'error' || i.severity === 'warn') && i.expected !== null && i.expected !== undefined && (i.paid || 0) > i.expected + 0.005;
+const asOverpaid = (i) => (overpaid(i) ? { ...i, severity: 'ok', title: 'Probably overpaid' } : i);
 function owedView(r) {
   if (!state.owedOnly) return r;
-  return { ...r, items: r.items.filter((i) => !overpaid(i)), other: r.other.filter((o) => !overpaid(o)) };
+  return { ...r, items: r.items.map(asOverpaid), other: r.other.map(asOverpaid) };
 }
 
 function renderResults(scroll = true) {
@@ -751,7 +753,6 @@ function renderResults(scroll = true) {
     h('span', { text: `Money owed only${nOver ? ` (${nOver} overpaid)` : ''}` }),
   );
   itemsCard.append(seg, owedBox);
-  if (state.owedOnly && nOver) itemsCard.append(h('p', { class: 'muted small owed-note', text: `${nOver} item${nOver === 1 ? '' : 's'} paid more than the contract amount ${nOver === 1 ? 'is' : 'are'} not shown.` }));
   itemsCard.append(list);
   list.replaceChildren(...itemNodes(r, state.filter));
   nodes.push(itemsCard);
