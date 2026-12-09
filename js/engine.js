@@ -148,10 +148,21 @@ function placeLegs(days, off, home, opts) {
       }
       const std = toMinutes(g.std);
       const sta = toMinutes(g.sta);
-      const prevArr = last ? last.arrSched : -Infinity;
+      // after a return to the gate (same flight, back to its origin) the flight leaves again on the same schedule
+      const returned = last && last.flt === g.flt && last.org === last.dst && last.org === g.org;
+      const prevArr = !last ? -Infinity : returned ? last.depSched : last.arrSched;
       let ld = null;
+      // Rainmaker lists an overnight flight on its departure day and again on its arrival day. The first day of a
+      // statement can show only the arrival copy of a flight that left on the last day of the previous statement:
+      // an overnight leg with no flight time credited on that row (TIME 00:00: the credit goes with the departure
+      // copy) and not listed again the next day departed the day before.
+      const noCredit = toMinutes(g.time) === 0 && toMinutes(g.skdDur) > 0;
+      if (day.idx === days[0].idx && !placed.length && noCredit && std !== null && sta !== null && sta < std) {
+        const next = days.find((d) => d.idx === day.idx + 1);
+        if (!(next && next.legs.some((x) => legKey(x) === key))) ld = day.idx - 1;
+      }
       // Rainmaker lists a leg on its local departure date (or earlier, on the duty's first day), never later
-      for (let k = day.idx; k <= day.idx + 3; k++) {
+      for (let k = day.idx; ld === null && k <= day.idx + 3; k++) {
         const dep = k * DAY + std - o(g.org);
         if (Math.floor(dep / DAY) < day.idx) continue;
         if (dep < prevArr) continue;
@@ -381,6 +392,10 @@ function mealCandidates(tl, excl, off, home) {
     if (seg.kind === 'layover' && !isDom(seg.station)) continue; // overseas layover: LOU 43 (lou43Clusters)
     const zoneStations = seg.kind === 'flight' ? [seg.org, seg.dst] : [seg.station];
     const zones = [];
+    // the flight that ends the duty at Home Base is read on Home Base time (below), and so is the ground time just
+    // before it (e.g. waiting at the gate after a return, before leaving again)
+    if (seg.kind === 'ground' && seg.duty && seg.duty.terminateHome && tl.segs.some((f) => f.kind === 'flight' && f.leg === seg.duty.last && f.start === seg.end))
+      zoneStations.push(home);
     for (const st of zoneStations) if (!zones.some((z) => z.off === o(st))) zones.push({ off: o(st), station: st });
     for (const z of zones) {
       for (const M of MEALS) {
@@ -601,7 +616,7 @@ function lou43Clusters(tl, off, firstDay, lastDay) {
       }
       arr = { day: Math.floor(a / DAY), meals, why: `${why}: ${meals.join('')} on the day of arrival (LOU 43, para. 5).` };
     }
-    if (lo.outLeg && !lo.open) {
+    if (lo.outLeg) { // also a layover carried in from the previous statement: it ends with its departure here
       const sched = lo.outLeg.depSched;
       const delayed = lo.outLeg.depAct > sched + 1;
       const d = Math.max(sched, lo.outLeg.depAct) + z;
@@ -632,6 +647,8 @@ function lou43Clusters(tl, off, firstDay, lastDay) {
       if (dep) entries.push({ day: dep.day, meals: dep.meals, why: [dep.why] });
     }
     for (const e of entries) {
+      // days of the previous or next statement (e.g. arrival meals of a flight leaving on the last day) are paid there
+      if (e.day < firstDay || e.day > lastDay) continue;
       for (const M of e.meals) {
         out.push({
           M,
@@ -855,6 +872,22 @@ export function verify(st, userOpts = {}) {
         continue;
       }
       const why = noneCl.find((c) => c.M === p.M && Math.abs(c.dayIdx - idx) <= 1);
+      // a meal paid while deadheading is not flagged (user's ruling, 2026-12-08): the meal period falls during a
+      // deadhead flight on the clock of its origin or destination
+      const dh = noneCl.find((c) => c.M === p.M && Math.abs(c.dayIdx - idx) <= 1 && c.cands.some((x) => x.seg && x.seg.kind === 'flight' && x.seg.leg.isDeadhead));
+      if (dh) {
+        const leg = dh.cands.find((x) => x.seg && x.seg.kind === 'flight' && x.seg.leg.isDeadhead).seg.leg;
+        items.push({
+          ...base,
+          expected: null,
+          status: 'deadhead',
+          severity: 'ok',
+          title: 'Paid during a deadhead',
+          note: `Deadhead ${leg.flt} ${leg.org}-${leg.dst}: a meal paid during a deadhead is accepted and not flagged.`,
+          lines: explainCluster(dh),
+        });
+        continue;
+      }
       items.push({
         ...base,
         expected: 0,
