@@ -973,7 +973,8 @@ export function verify(st, userOpts = {}) {
       : RATE_TABLE.map(withNightDinner).find((r) => r.key !== rates.key && Math.abs(r[p.M] - p.amount) < 0.015);
     Object.assign(item, {
       status: col ? 'wrong-rate' : 'amount',
-      severity: 'error',
+      // paid more than expected: to verify (yellow); paid less: owed (red)
+      severity: p.amount > expAmt ? 'warn' : 'error',
       title: col ? `Paid at the "${col.label}" rate` : 'Amount differs from the rate',
       note: `${mealTable ? `${tableName}, ${pr.label}` : `Amount for ${periodLabel(period)} (${rates.label})`}: ${money(expAmt)}. Difference ${money(round2(expAmt - p.amount))}.`,
     });
@@ -1066,7 +1067,7 @@ export function verify(st, userOpts = {}) {
     } else if (Math.abs(exp - p.amount) < 0.015) {
       items.push({ ...base, expected: exp, status: 'ok', severity: 'ok', title: 'Paid correctly', note: `${money(ALLOWANCES.CICO)} per layover (7.04)`, lines: matched.map((m) => m.text) });
     } else {
-      items.push({ ...base, expected: exp, status: 'amount', severity: 'error', title: 'Amount differs from the contract', note: `Expected ${money(exp)} (${matched.length} × ${money(ALLOWANCES.CICO)}).`, lines: matched.map((m) => m.text) });
+      items.push({ ...base, expected: exp, status: 'amount', severity: p.amount > exp ? 'warn' : 'error', title: 'Amount differs from the contract', note: `Expected ${money(exp)} (${matched.length} × ${money(ALLOWANCES.CICO)}).`, lines: matched.map((m) => m.text) });
     }
   }
   for (const c of cico) {
